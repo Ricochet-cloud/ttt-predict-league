@@ -19,7 +19,14 @@ local WIN = tonumber(os.getenv("TTT_WIN") or "2")
 local MAXM = tonumber(os.getenv("TTT_MATCHES") or "0")
 local out = io.open(OUT, "a")
 local function log(s) out:write(os.date("%Y-%m-%d %H:%M:%S ") .. s .. "\n"); out:flush(); print(s) end
-local newcsv = io.open(CSV, "r") == nil
+-- results keep accumulating across runs: count existing rows so match numbers continue
+local existing = 0
+do
+  local f = io.open(CSV, "r")
+  if f then for _ in f:lines() do existing = existing + 1 end; f:close() end
+end
+local newcsv = existing == 0
+local base_matches = math.max(existing - 1, 0)   -- minus header
 local csv = io.open(CSV, "a")
 if newcsv then csv:write("time,match,p1_lead,p1_partner,p2_lead,p2_partner,winner,p1_rounds,p2_rounds,frames\n") end
 math.randomseed(tonumber(os.getenv("TTT_SEED") or tostring(os.time())))
@@ -115,7 +122,7 @@ end
 
 local frame, last_timer, run = 0, 0, 0
 local state, t_state = "boot", 0          -- boot -> entry -> match -> done(reset) -> boot
-local match_no, team, w1, w2, match_start = 0, nil, 0, 0, 0
+local match_no, team, w1, w2, match_start = base_matches, nil, 0, 0, 0
 local planned = nil
 
 local function snap() if os.getenv("TTT_SNAP") then manager.machine.video:snapshot() end end
@@ -136,7 +143,7 @@ emu.register_frame_done(function()
 
   if state == "boot" then
     if age == 1500 then
-      local a, b = draw_teams(match_no + 1); planned = { a[1], a[2], b[1], b[2] }
+      local a, b = draw_teams(match_no - base_matches + 1); planned = { a[1], a[2], b[1], b[2] }
       schedule_entry(frame + 1, { a, b }); goto_state("entry")
     end
   elseif state == "entry" then
@@ -178,12 +185,13 @@ emu.register_frame_done(function()
     end
   elseif state == "done" then
     if age == 240 then
-      if MAXM > 0 and match_no >= MAXM then log("reached " .. MAXM .. " matches, exit"); manager.machine:exit(); return end
+      if MAXM > 0 and match_no - base_matches >= MAXM then log("reached " .. MAXM .. " matches, exit"); manager.machine:exit(); return end
       release_all(); manager.machine:soft_reset(); goto_state("boot")
     end
   end
 end)
-log("league loaded (win=" .. WIN .. ")")
+log(string.format("league loaded (win=%d, csv=%s, existing matches=%d)", WIN, CSV, base_matches))
+
 
 
 

@@ -11,6 +11,8 @@
 | 경로 | 내용 |
 |---|---|
 | `lua/cpuai/league.lua` | **리그 본체.** 2P 대전 시작, 균등 랜덤 팀 선택(커서를 목표 캐릭터까지 직접 이동), CPU vs CPU 대전, 결과 CSV 기록, 리셋 후 반복 |
+| `lua/cpuai/run_league.ps1` | 밤새 돌리기 실행기 (여러 인스턴스, 자동 재시작, 절전 방지) |
+| `lua/cpuai/map_grid.lua`, `unlock_check.lua` | 숨김 캐릭터 해금 후 선택 화면 커서 이동 그래프 탐색 (작업 중) |
 | `lua/cpuai/scan_grid.lua`, `cursor_probe.lua`, `force_test.lua` | 선택 화면 배치와 커서 주소를 찾을 때 쓴 스크립트 |
 | `lua/cpuai/cpu_vs_cpu.lua` | 양쪽 CPU로 계속 대전만 하는 단순 버전 (`TTT_VS=1`이면 2P 대전) |
 | `lua/cpuai/dumper.lua`, `probe.lua`, `select_probe.lua`, `test_poke.lua` | 주소를 찾을 때 쓴 덤프/검증 스크립트 |
@@ -37,8 +39,21 @@ $env:TTT_MATCHES="50"; .\mame.exe tektagtuc1 -rompath roms -video none -sound no
 
 - 결과: `mame0289\lua\cpuai\league_results.csv` (시간, 경기 번호, 양 팀, 승자, 라운드 스코어, 프레임 수)
 - 진행 로그: `mame0289\lua\cpuai\league_log.txt`
+- 같은 CSV에 계속 이어서 쌓여요. 경기 번호도 이어져요.
 - 화면으로 보고 싶으면 `-video none -sound none`을 빼고 `-window`를 붙여요.
-- 오래 돌릴 때는 PC 절전을 꺼 두세요.
+
+### 밤새 돌리기 (`run_league.ps1`)
+
+MAME 여러 개를 동시에 돌리고, 꺼지면 다시 켜고, 실행하는 동안 PC가 절전으로 들어가지 않게 해요 (설정은 바꾸지 않고, 스크립트가 끝나면 원래대로 돌아가요).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\mame0289\lua\cpuai\run_league.ps1 -Instances 2 -Hours 8
+```
+
+- 결과: `mame0289\lua\cpuai\data\results_i1.csv`, `results_i2.csv` … (인스턴스별로 따로 쌓임). 끝나면 `league_all.csv`로 합쳐져요.
+- 중간에 창을 닫거나 Ctrl+C로 멈춰도 그때까지 끝난 경기는 남아 있고, 다시 실행하면 이어서 쌓여요.
+- 인스턴스 1개당 경기 하나에 약 3분. 2개면 시간당 약 40경기예요.
+- 집계: `python ..\ttt-predict-league\tools\analysis\summarize_league.py` (`mame0289` 폴더에서 실행) → 1P/2P 승률, 캐릭터별 승률, 팀별 승률
 
 ### 환경 변수
 
