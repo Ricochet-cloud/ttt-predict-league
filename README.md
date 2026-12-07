@@ -10,7 +10,8 @@
 
 | 경로 | 내용 |
 |---|---|
-| `lua/cpuai/league.lua` | **리그 본체.** 2P 대전 시작, 랜덤 팀 선택, CPU vs CPU 대전, 결과 CSV 기록, 리셋 후 반복 |
+| `lua/cpuai/league.lua` | **리그 본체.** 2P 대전 시작, 균등 랜덤 팀 선택(커서를 목표 캐릭터까지 직접 이동), CPU vs CPU 대전, 결과 CSV 기록, 리셋 후 반복 |
+| `lua/cpuai/scan_grid.lua`, `cursor_probe.lua`, `force_test.lua` | 선택 화면 배치와 커서 주소를 찾을 때 쓴 스크립트 |
 | `lua/cpuai/cpu_vs_cpu.lua` | 양쪽 CPU로 계속 대전만 하는 단순 버전 (`TTT_VS=1`이면 2P 대전) |
 | `lua/cpuai/dumper.lua`, `probe.lua`, `select_probe.lua`, `test_poke.lua` | 주소를 찾을 때 쓴 덤프/검증 스크립트 |
 | `lua/cpuai/run_*.ps1` | 여러 MAME를 병렬로 돌리는 실행 도우미 |
@@ -46,6 +47,7 @@ $env:TTT_MATCHES="50"; .\mame.exe tektagtuc1 -rompath roms -video none -sound no
 | `TTT_MATCHES` | 0 (무한) | N경기 후 종료 |
 | `TTT_WIN` | 2 | 이겨야 하는 라운드 수 |
 | `TTT_SEED` | 현재 시각 | 랜덤 시드 |
+| `TTT_FIXED` | 없음 | 팀 고정 테스트용. `"P1선봉,P1후발,P2선봉,P2후발;..."` 경기 순서대로 ID 지정 |
 | `TTT_SNAP` | 없음 | `1`이면 라운드가 끝날 때마다 스크린샷 |
 | `TTT_OUT`, `TTT_CSV` | `lua/cpuai/...` | 로그/결과 파일 경로 |
 
@@ -54,14 +56,23 @@ $env:TTT_MATCHES="50"; .\mame.exe tektagtuc1 -rompath roms -video none -sound no
 | 주소 | 크기 | 의미 |
 |---|---|---|
 | `0x243C08` | u8 | **1이면 게임 내장 CPU AI가 조작** (데모 1, 실제 플레이 0). 코인 넣기 전부터 계속 써야 하고, 라운드 중간에 바꾸면 다음 라운드부터 적용 |
-| `0x2434D0` / `0x2434D2` | u16 | P1 팀 선봉 / 후발 캐릭터 ID |
-| `0x2434D4` / `0x2434D6` | u16 | P2 팀 선봉 / 후발 캐릭터 ID |
+| `0x2434D0` / `0x2434D2` | u16 | P1 팀 선봉 / 후발 캐릭터 ID (결과 읽기 전용. 써도 실제 캐릭터는 안 바뀜) |
+| `0x2434D4` / `0x2434D6` | u16 | P2 팀 선봉 / 후발 캐릭터 ID (읽기 전용) |
+| `0x304709` / `0x30471D` | u8 | 선택 화면에서 P1 / P2 커서가 가리키는 캐릭터 ID (두 번째 선택까지 유효) |
 | `0x243C28` / `0x243C2C` | u8 | P1 / P2 라운드 승수 |
 | `0x2434E0` | u16 | 라운드 타이머 (대전 중 4260부터 감소) |
 | `0x3540B8` / `0x3540BC` | u32 (/65536) | P1 / P2 **현재 나와 있는 캐릭터**의 체력 (태그하면 바뀜) |
 | ~~`0x354000`~~ | | 모드 플래그 아님 (데모 중에도 계속 바뀜) |
 
-캐릭터 ID: 0 Paul, 1 Law, 2 Lei, 3 King, 4 Yoshimitsu, 5 Nina, 6 Hwoarang, 7 Xiaoyu, 8 Eddy, 9 Jin, 30 Jun (나머지는 확인 중)
+### 캐릭터 ID와 선택 화면 배치 (2P 대전, 선택 가능한 20명)
+
+| 줄 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 윗줄 | 23 Michelle | 26 Armor King | 16 Gun Jack | 18 Anna | 12 Bryan | 13 Heihachi | 27 Ganryu | 10 Julia | 30 Jun | 32 Baek |
+| 아랫줄 | 7 Xiaoyu | 4 Yoshimitsu | 5 Nina | 1 Law | 6 Hwoarang | 8 Eddy | 0 Paul | 3 King | 2 Lei | 9 Jin |
+
+- 좌우는 끝에서 반대쪽으로 넘어가요. 맨 위와 맨 아래 줄의 "?" 칸은 잠긴 숨김 캐릭터라 지금은 고를 수 없어요.
+- P1 커서는 Xiaoyu, P2 커서는 Jin에서 시작해요.
 
 입력 포트: `:JVS_COIN1` "Coin 1", `:JVS_PLAYER1` / `:JVS_PLAYER2` ("1 Player Start", "2 Players Start", "P1 Button 1"…). 코인 2개 = 1크레딧.
 

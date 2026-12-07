@@ -3,7 +3,8 @@
 --   0x2434D0/D2 (u16) -> P1 team (lead, partner) character IDs; 0x2434D4/D6 -> P2 team
 --   0x243C28 / 0x243C2C (u8) -> P1 / P2 round wins in the current match
 --   0x2434E0 (u16)    -> round timer (counts down from 4260 while fighting)
--- One match per cycle: coin x4, both starts, random cursor picks, fight until a side reaches WIN rounds,
+-- One match per cycle: coin x4, both starts, uniform random teams (2 different characters per side out of
+-- the 20 selectable) picked by steering each cursor to its target, fight until a side reaches WIN rounds,
 -- write result, soft reset, repeat.
 -- env: TTT_SEED, TTT_OUT (log), TTT_CSV (results csv), TTT_WIN (rounds to win, default 2),
 --      TTT_MATCHES (stop after N matches), TTT_SNAP=1 (snapshot at each round end)
@@ -23,36 +24,91 @@ local csv = io.open(CSV, "a")
 if newcsv then csv:write("time,match,p1_lead,p1_partner,p2_lead,p2_partner,winner,p1_rounds,p2_rounds,frames\n") end
 math.randomseed(tonumber(os.getenv("TTT_SEED") or tostring(os.time())))
 
--- IDs verified from screenshots: 0-9, 30. Others are logged as idN until confirmed.
-local NAMES = { [0] = "Paul", "Law", "Lei", "King", "Yoshimitsu", "Nina", "Hwoarang", "Xiaoyu", "Eddy", "Jin", [30] = "Jun" }
+-- All 20 selectable IDs verified from screenshots. Hidden (locked) characters are not selectable yet. Others are logged as idN until confirmed.
+local NAMES = { [0] = "Paul", "Law", "Lei", "King", "Yoshimitsu", "Nina", "Hwoarang", "Xiaoyu", "Eddy", "Jin",
+  [10] = "Julia", [12] = "Bryan", [13] = "Heihachi", [16] = "GunJack", [18] = "Anna", [23] = "Michelle",
+  [26] = "ArmorKing", [27] = "Ganryu", [30] = "Jun", [32] = "Baek" }
 local function cname(id) return NAMES[id] or ("id" .. id) end
 
 local function fld(p, n) return ports[p].fields[n] end
 local P = {
   { b = fld(":JVS_PLAYER1", "P1 Button 1"), L = fld(":JVS_PLAYER1", "P1 Left"), R = fld(":JVS_PLAYER1", "P1 Right"),
-    D = fld(":JVS_PLAYER1", "P1 Down") },
+    U = fld(":JVS_PLAYER1", "P1 Up"), D = fld(":JVS_PLAYER1", "P1 Down"), hover = 0x304709 },
   { b = fld(":JVS_PLAYER2", "P2 Button 1"), L = fld(":JVS_PLAYER2", "P2 Left"), R = fld(":JVS_PLAYER2", "P2 Right"),
-    D = fld(":JVS_PLAYER2", "P2 Down") },
+    U = fld(":JVS_PLAYER2", "P2 Up"), D = fld(":JVS_PLAYER2", "P2 Down"), hover = 0x30471D },
 }
 local coin1 = fld(":JVS_COIN1", "Coin 1")
 local start1, start2 = fld(":JVS_PLAYER1", "1 Player Start"), fld(":JVS_PLAYER2", "2 Players Start")
 
+-- Select screen (versus): two selectable rows of 10, wrapping left/right. Top and bottom rows are locked "?" boxes.
+-- 0x304709 / 0x30471D (u8) = character under the P1 / P2 cursor (valid for both picks;
+-- 0x35401C / 0x35402A only track the first pick).
+local GRID = {
+  { 23, 26, 16, 18, 12, 13, 27, 10, 30, 32 },   -- upper row
+  { 7, 4, 5, 1, 6, 8, 0, 3, 2, 9 },             -- lower row (P1 cursor starts on 7, P2 on 9)
+}
+local POS, POOL = {}, {}
+for r, row in ipairs(GRID) do for c, id in ipairs(row) do POS[id] = { r, c }; POOL[#POOL + 1] = id end end
+
+-- uniform random team: 2 different characters from the selectable pool (TTT_FIXED overrides for tests)
+local fixed = {}
+for t in string.gmatch(os.getenv("TTT_FIXED") or "", "[^;]+") do
+  local ids = {}; for n in string.gmatch(t, "%d+") do ids[#ids + 1] = tonumber(n) end
+  fixed[#fixed + 1] = ids
+end
+local function draw_teams(n)
+  if fixed[n] then return { fixed[n][1], fixed[n][2] }, { fixed[n][3], fixed[n][4] } end
+  local function one()
+    local a = POOL[math.random(#POOL)]
+    local b; repeat b = POOL[math.random(#POOL)] until b ~= a
+    return { a, b }
+  end
+  return one(), one()
+end
+
 local sched, active = {}, {}
 local function at(f, field, len) sched[#sched + 1] = { f, field, len or 4 } end
-local function release_all() for f, _ in pairs(active) do f:clear_value() end; active = {}; sched = {} end
+local function hold(field, len) field:set_value(1); active[field] = len or 4 end
 
--- coin/start/random picks from frame t0 (select screen is up ~270 frames after start)
-local function schedule_entry(t0)
+-- per-side cursor controller: walks the cursor to each target and confirms it
+local nav = nil
+local function release_all()
+  for f, _ in pairs(active) do f:clear_value() end; active = {}; sched = {}; nav = nil
+end
+
+local function schedule_entry(t0, teams)
   sched = {}
   for i = 0, 3 do at(t0 + 10 + 20 * i, coin1) end
   at(t0 + 100, start1); at(t0 + 130, start2)
-  for side = 1, 2 do
-    local t = t0 + 400
-    for _ = 1, 2 do
-      local h, v = math.random(-5, 5), math.random(0, 2)
-      for _ = 1, math.abs(h) do at(t, h > 0 and P[side].R or P[side].L); t = t + 12 end
-      for _ = 1, v do at(t, P[side].D); t = t + 12 end
-      at(t, P[side].b); t = t + 60
+  nav = { start = t0 + 330, side = {
+    { targets = teams[1], k = 1, next = 0, stable = 0, tries = 0 },
+    { targets = teams[2], k = 1, next = 0, stable = 0, tries = 0 } } }
+end
+
+local function nav_step(f)
+  if not nav or f < nav.start then return end
+  for s = 1, 2 do
+    local st, io = nav.side[s], P[s]
+    local target = st.targets[st.k]
+    if target and f >= st.next then
+      local cur = mem:read_u8(io.hover)
+      st.tries = st.tries + 1
+      if os.getenv("TTT_NAVDEBUG") then log(string.format("    nav f=%d side=%d k=%d target=%d cur=%d", f, s, st.k, target, cur)) end
+      if cur == target then
+        st.stable = st.stable + 1
+        if st.stable >= 2 then hold(io.b); st.k = st.k + 1; st.stable = 0; st.next = f + 60
+        else st.next = f + 4 end
+      else
+        st.stable = 0
+        local cp, tp = POS[cur], POS[target]
+        if not cp then hold(io.D)                       -- cursor somewhere unexpected: nudge back down
+        elseif cp[1] ~= tp[1] then hold(tp[1] < cp[1] and io.U or io.D)
+        else
+          local d = (tp[2] - cp[2]) % 10
+          hold(d <= 5 and io.R or io.L)
+        end
+        st.next = f + 14
+      end
     end
   end
 end
@@ -60,6 +116,7 @@ end
 local frame, last_timer, run = 0, 0, 0
 local state, t_state = "boot", 0          -- boot -> entry -> match -> done(reset) -> boot
 local match_no, team, w1, w2, match_start = 0, nil, 0, 0, 0
+local planned = nil
 
 local function snap() if os.getenv("TTT_SNAP") then manager.machine.video:snapshot() end end
 local function goto_state(s) state = s; t_state = frame end
@@ -78,19 +135,32 @@ emu.register_frame_done(function()
   local age = frame - t_state
 
   if state == "boot" then
-    if age == 1500 then schedule_entry(frame + 1); goto_state("entry") end
+    if age == 1500 then
+      local a, b = draw_teams(match_no + 1); planned = { a[1], a[2], b[1], b[2] }
+      schedule_entry(frame + 1, { a, b }); goto_state("entry")
+    end
   elseif state == "entry" then
+    nav_step(frame)
     if fighting then
+      nav = nil
       match_no = match_no + 1
       team = { cname(mem:read_u16(0x2434D0)), cname(mem:read_u16(0x2434D2)),
                cname(mem:read_u16(0x2434D4)), cname(mem:read_u16(0x2434D6)) }
       w1, w2, match_start = 0, 0, frame
-      log(string.format("MATCH %d  P1[%s+%s] vs P2[%s+%s]", match_no, team[1], team[2], team[3], team[4]))
+      local got = { mem:read_u16(0x2434D0), mem:read_u16(0x2434D2), mem:read_u16(0x2434D4), mem:read_u16(0x2434D6) }
+      local ok = got[1] == planned[1] and got[2] == planned[2] and got[3] == planned[3] and got[4] == planned[4]
+      log(string.format("MATCH %d  P1[%s+%s] vs P2[%s+%s]  ids=%d,%d,%d,%d %s", match_no, team[1], team[2], team[3], team[4],
+        got[1], got[2], got[3], got[4], ok and "(as drawn)" or string.format("(MISMATCH drawn %d,%d,%d,%d)", planned[1], planned[2], planned[3], planned[4])))
+      snap()
       goto_state("match")
     elseif age > 4000 then
       log("entry failed, resetting"); release_all(); manager.machine:soft_reset(); goto_state("boot")
     end
   elseif state == "match" then
+    if os.getenv("TTT_ONLYSTART") then
+      if age == 90 then manager.machine.video:snapshot(); log("  (start-only test, snapshot taken)"); goto_state("done") end
+      return
+    end
     local n1, n2 = mem:read_u8(0x243C28), mem:read_u8(0x243C2C)
     if n1 ~= w1 or n2 ~= w2 then
       local who = (n1 > w1 and n2 > w2) and "DRAW" or (n1 > w1 and "P1" or "P2")
@@ -114,3 +184,11 @@ emu.register_frame_done(function()
   end
 end)
 log("league loaded (win=" .. WIN .. ")")
+
+
+
+
+
+
+
+
