@@ -1,0 +1,71 @@
+# ttt-predict-league
+
+철권태그(Tekken Tag Tournament, MAME 롬셋 `tektagtuc1`)에서 **양쪽을 모두 게임 내장 CPU AI로 싸우게 하고**, 랜덤 팀으로 대전을 반복하면서 결과를 기록하는 예측 리그용 도구 모음이에요.
+
+- MAME 0.289 기준, Lua 스크립트는 0.289 API로 작성
+- 사람이 플레이하거나 화면을 볼 필요 없이 창 없이(headless) 실행 가능
+- 롬과 MAME 본체는 이 저장소에 포함하지 않아요. 직접 준비해야 해요.
+
+## 폴더 구성
+
+| 경로 | 내용 |
+|---|---|
+| `lua/cpuai/league.lua` | **리그 본체.** 2P 대전 시작, 랜덤 팀 선택, CPU vs CPU 대전, 결과 CSV 기록, 리셋 후 반복 |
+| `lua/cpuai/cpu_vs_cpu.lua` | 양쪽 CPU로 계속 대전만 하는 단순 버전 (`TTT_VS=1`이면 2P 대전) |
+| `lua/cpuai/dumper.lua`, `probe.lua`, `select_probe.lua`, `test_poke.lua` | 주소를 찾을 때 쓴 덤프/검증 스크립트 |
+| `lua/cpuai/run_*.ps1` | 여러 MAME를 병렬로 돌리는 실행 도우미 |
+| `tools/analysis/*.py` | 메모리 덤프 비교 분석 (numpy 필요) |
+| `lua/legacy/` | 초기 실험 스크립트 (기록용, 일부 판정이 틀림) |
+| `docs/devlog/` | 날짜별 개발 일지 |
+
+## 실행 방법 (PowerShell)
+
+1. MAME 0.289를 `mame0289` 폴더에 두고, `mame0289\roms\tektagt.zip`을 준비해요.
+2. 이 저장소의 `lua\cpuai` 폴더를 `mame0289\lua\cpuai`로 복사해요. (스크립트가 결과 파일을 `lua/cpuai/` 아래에 써요.)
+
+```powershell
+Copy-Item -Recurse -Force .\ttt-predict-league\lua\cpuai .\mame0289\lua\
+```
+
+3. `mame0289` 폴더에서 리그를 실행해요. 아래는 50경기 후 자동 종료예요.
+
+```powershell
+cd .\mame0289
+$env:TTT_MATCHES="50"; .\mame.exe tektagtuc1 -rompath roms -video none -sound none -nothrottle -skip_gameinfo -autoboot_script lua/cpuai/league.lua
+```
+
+- 결과: `mame0289\lua\cpuai\league_results.csv` (시간, 경기 번호, 양 팀, 승자, 라운드 스코어, 프레임 수)
+- 진행 로그: `mame0289\lua\cpuai\league_log.txt`
+- 화면으로 보고 싶으면 `-video none -sound none`을 빼고 `-window`를 붙여요.
+- 오래 돌릴 때는 PC 절전을 꺼 두세요.
+
+### 환경 변수
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `TTT_MATCHES` | 0 (무한) | N경기 후 종료 |
+| `TTT_WIN` | 2 | 이겨야 하는 라운드 수 |
+| `TTT_SEED` | 현재 시각 | 랜덤 시드 |
+| `TTT_SNAP` | 없음 | `1`이면 라운드가 끝날 때마다 스크린샷 |
+| `TTT_OUT`, `TTT_CSV` | `lua/cpuai/...` | 로그/결과 파일 경로 |
+
+## 확인된 메모리 주소 (tektagtuc1)
+
+| 주소 | 크기 | 의미 |
+|---|---|---|
+| `0x243C08` | u8 | **1이면 게임 내장 CPU AI가 조작** (데모 1, 실제 플레이 0). 코인 넣기 전부터 계속 써야 하고, 라운드 중간에 바꾸면 다음 라운드부터 적용 |
+| `0x2434D0` / `0x2434D2` | u16 | P1 팀 선봉 / 후발 캐릭터 ID |
+| `0x2434D4` / `0x2434D6` | u16 | P2 팀 선봉 / 후발 캐릭터 ID |
+| `0x243C28` / `0x243C2C` | u8 | P1 / P2 라운드 승수 |
+| `0x2434E0` | u16 | 라운드 타이머 (대전 중 4260부터 감소) |
+| `0x3540B8` / `0x3540BC` | u32 (/65536) | P1 / P2 **현재 나와 있는 캐릭터**의 체력 (태그하면 바뀜) |
+| ~~`0x354000`~~ | | 모드 플래그 아님 (데모 중에도 계속 바뀜) |
+
+캐릭터 ID: 0 Paul, 1 Law, 2 Lei, 3 King, 4 Yoshimitsu, 5 Nina, 6 Hwoarang, 7 Xiaoyu, 8 Eddy, 9 Jin, 30 Jun (나머지는 확인 중)
+
+입력 포트: `:JVS_COIN1` "Coin 1", `:JVS_PLAYER1` / `:JVS_PLAYER2` ("1 Player Start", "2 Players Start", "P1 Button 1"…). 코인 2개 = 1크레딧.
+
+## 출처
+
+- CPU 조작 주소: mamecheat 포럼 "[tektagt] Select Player Type" — https://www.mamecheat.co.uk/forums/viewtopic.php?t=13152
+- 나머지 주소: 메모리 덤프 비교와 자동 스크린샷으로 직접 확인 (`docs/devlog/2026-12-07.md`)

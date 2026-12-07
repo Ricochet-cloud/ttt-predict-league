@@ -1,0 +1,32 @@
+# Game ROMs, MAME binaries and emulator outputs are never committed
+roms/
+*.zip
+*.7z
+*.chd
+*.exe
+*.dll
+*.sym
+mame.ini
+cfg/
+nvram/
+sta/
+snap/
+snaps*/
+
+# Memory dumps, screenshots, run logs and results
+dumps*/
+sel/
+poke/
+*.bin
+*.png
+*.jpg
+*.log
+*_log.txt
+log_*.txt
+stdout*.txt
+out_*.txt
+league_results.csv
+
+# Python
+__pycache__/
+*.pyc
