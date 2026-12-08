@@ -61,9 +61,11 @@ local function cname(id) return NAMES[id] or ("id" .. id) end
 
 local function fld(p, n) return ports[p].fields[n] end
 local P = {
-  { b = fld(":JVS_PLAYER1", "P1 Button 1"), L = fld(":JVS_PLAYER1", "P1 Left"), R = fld(":JVS_PLAYER1", "P1 Right"),
+  { bt = { fld(":JVS_PLAYER1", "P1 Button 1"), fld(":JVS_PLAYER1", "P1 Button 2"), fld(":JVS_PLAYER1", "P1 Button 3"), fld(":JVS_PLAYER1", "P1 Button 4") },
+    b = fld(":JVS_PLAYER1", "P1 Button 1"), L = fld(":JVS_PLAYER1", "P1 Left"), R = fld(":JVS_PLAYER1", "P1 Right"),
     U = fld(":JVS_PLAYER1", "P1 Up"), D = fld(":JVS_PLAYER1", "P1 Down"), hover = 0x304709 },
-  { b = fld(":JVS_PLAYER2", "P2 Button 1"), L = fld(":JVS_PLAYER2", "P2 Left"), R = fld(":JVS_PLAYER2", "P2 Right"),
+  { bt = { fld(":JVS_PLAYER2", "P2 Button 1"), fld(":JVS_PLAYER2", "P2 Button 2"), fld(":JVS_PLAYER2", "P2 Button 3"), fld(":JVS_PLAYER2", "P2 Button 4") },
+    b = fld(":JVS_PLAYER2", "P2 Button 1"), L = fld(":JVS_PLAYER2", "P2 Left"), R = fld(":JVS_PLAYER2", "P2 Right"),
     U = fld(":JVS_PLAYER2", "P2 Up"), D = fld(":JVS_PLAYER2", "P2 Down"), hover = 0x30471D },
 }
 local coin1 = fld(":JVS_COIN1", "Coin 1")
@@ -110,20 +112,51 @@ local function next_move(cp, tp)
   end
   return tr < cr and "U" or "D"                    -- between rows 1 and 2
 end
+-- Alternate characters share a cell and are chosen by the confirm button (checked with snapshots 2026-12-08):
+-- Roger + button 4 = Alex, Eddy + 3 = Tiger, Devil + 3 = Angel, Kuma + 4 = Panda. The other buttons give the
+-- regular character in different costumes. The team slots (0x2434D0..) hold the same ID either way.
+local ALT = { [17] = { [4] = "Alex" }, [8] = { [3] = "Tiger" }, [29] = { [3] = "Angel" }, [11] = { [4] = "Panda" } }
+-- draw pool: one entry per character (alternates are their own entry), each with the buttons that give it
+local ENTRIES = {}
+for _, id in ipairs(POOL) do
+  local regular = {}
+  for bt = 1, 4 do
+    if ALT[id] and ALT[id][bt] then ENTRIES[#ENTRIES + 1] = { id = id, btns = { bt } }
+    else regular[#regular + 1] = bt end
+  end
+  ENTRIES[#ENTRIES + 1] = { id = id, btns = regular }
+end
 -- uniform random team: 2 different characters from the selectable pool (TTT_FIXED overrides for tests)
 local fixed = {}
 for t in string.gmatch(os.getenv("TTT_FIXED") or "", "[^;]+") do
   local ids = {}; for n in string.gmatch(t, "%d+") do ids[#ids + 1] = tonumber(n) end
   fixed[#fixed + 1] = ids
 end
+-- TTT_BTN: buttons (1-4) used to confirm each pick, same layout as TTT_FIXED (tests)
+local btnfixed = {}
+for t in string.gmatch(os.getenv("TTT_BTN") or "", "[^;]+") do
+  local ids = {}; for n in string.gmatch(t, "%d+") do ids[#ids + 1] = tonumber(n) end
+  btnfixed[#btnfixed + 1] = ids
+end
 local function draw_teams(n)
-  if fixed[n] then return { fixed[n][1], fixed[n][2] }, { fixed[n][3], fixed[n][4] } end
+  if fixed[n] then
+    local a, b = { fixed[n][1], fixed[n][2] }, { fixed[n][3], fixed[n][4] }
+    local bt = btnfixed[n]
+    if bt then a.btns = { bt[1], bt[2] }; b.btns = { bt[3], bt[4] } end
+    return a, b
+  end
   local function one()
-    local a = POOL[math.random(#POOL)]
-    local b; repeat b = POOL[math.random(#POOL)] until b ~= a
-    return { a, b }
+    local a = ENTRIES[math.random(#ENTRIES)]
+    local b; repeat b = ENTRIES[math.random(#ENTRIES)] until b.id ~= a.id     -- two different cells
+    local function btn(e) return e.btns[math.random(#e.btns)] end              -- random costume button
+    return { a.id, b.id, btns = { btn(a), btn(b) } }
   end
   return one(), one()
+end
+-- name of a pick: the alternate character when that cell was confirmed with its alternate button
+local function pick_name(id, button)
+  local t = team_id(id)
+  return (ALT[t] and button and ALT[t][button]) or cname(t)
 end
 
 local sched, active = {}, {}
@@ -141,8 +174,8 @@ local function schedule_entry(t0, teams)
   for i = 0, 3 do at(t0 + 10 + 20 * i, coin1) end
   at(t0 + 100, start1); at(t0 + 130, start2)
   nav = { start = t0 + 330, side = {
-    { targets = teams[1], k = 1, next = 0, stable = 0, tries = 0 },
-    { targets = teams[2], k = 1, next = 0, stable = 0, tries = 0 } } }
+    { targets = teams[1], btns = teams[1].btns, k = 1, next = 0, stable = 0, tries = 0 },
+    { targets = teams[2], btns = teams[2].btns, k = 1, next = 0, stable = 0, tries = 0 } } }
 end
 
 local function nav_step(f)
@@ -156,7 +189,7 @@ local function nav_step(f)
       if os.getenv("TTT_NAVDEBUG") then log(string.format("    nav f=%d side=%d k=%d target=%d cur=%d", f, s, st.k, target, cur)) end
       if cur == target then
         st.stable = st.stable + 1
-        if st.stable >= 2 then hold(io.b); st.k = st.k + 1; st.stable = 0; st.next = f + 60
+        if st.stable >= 2 then hold(io.bt[(st.btns and st.btns[st.k]) or 1]); st.k = st.k + 1; st.stable = 0; st.next = f + 60
         else st.next = f + 4 end
       else
         st.stable = 0
@@ -175,7 +208,7 @@ end
 local frame, last_timer, run = 0, 0, 0
 local state, t_state = "boot", 0          -- boot -> entry -> match -> done(reset) -> boot
 local match_no, team, w1, w2, match_start = base_matches, nil, 0, 0, 0
-local planned = nil
+local planned, planned_btn = nil, {}
 
 local function snap() if os.getenv("TTT_SNAP") then manager.machine.video:snapshot() end end
 local function goto_state(s) state = s; t_state = frame end
@@ -197,6 +230,7 @@ emu.register_frame_done(function()
   if state == "boot" then
     if age == 1500 then
       local a, b = draw_teams(match_no - base_matches + 1); planned = { a[1], a[2], b[1], b[2] }
+      planned_btn = { a.btns and a.btns[1], a.btns and a.btns[2], b.btns and b.btns[1], b.btns and b.btns[2] }
       schedule_entry(frame + 1, { a, b }); goto_state("entry")
     end
   elseif state == "entry" then
@@ -210,6 +244,8 @@ emu.register_frame_done(function()
       local got = { mem:read_u16(0x2434D0), mem:read_u16(0x2434D2), mem:read_u16(0x2434D4), mem:read_u16(0x2434D6) }
       local ok = true
       for k = 1, 4 do if got[k] ~= team_id(planned[k]) then ok = false end end
+      -- a slot that is what we steered to was confirmed with the planned button, so its alternate is known
+      for k = 1, 4 do if got[k] == team_id(planned[k]) then team[k] = pick_name(planned[k], planned_btn[k]) end end
       log(string.format("MATCH %d  P1[%s+%s] vs P2[%s+%s]  ids=%d,%d,%d,%d %s", match_no, team[1], team[2], team[3], team[4],
         got[1], got[2], got[3], got[4], ok and "(as drawn)" or string.format("(MISMATCH drawn %d,%d,%d,%d)", planned[1], planned[2], planned[3], planned[4])))
       snap()
