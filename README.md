@@ -50,6 +50,7 @@ MAME 여러 개를 동시에 돌리고, 꺼지면 다시 켜고, 실행하는 �
 powershell -ExecutionPolicy Bypass -File .\mame0289\lua\cpuai\run_league.ps1 -Instances 2 -Hours 8
 ```
 
+- 숨김 캐릭터: `mame0289\nvram\tektagt.nv`(해금된 세이브)가 있으면 인스턴스마다 사본을 만들어 쓰고, 33명 전원에서 뽑아요. 원본 세이브는 건드리지 않아요. 다른 세이브를 쓰려면 `-Save 경로`.
 - 결과: `mame0289\lua\cpuai\data\results_i1.csv`, `results_i2.csv` … (인스턴스별로 따로 쌓임). 끝나면 `league_all.csv`로 합쳐져요.
 - 중간에 창을 닫거나 Ctrl+C로 멈춰도 그때까지 끝난 경기는 남아 있고, 다시 실행하면 이어서 쌓여요.
 - 인스턴스 1개당 경기 하나에 약 3분. 2개면 시간당 약 40경기예요.
@@ -63,6 +64,7 @@ powershell -ExecutionPolicy Bypass -File .\mame0289\lua\cpuai\run_league.ps1 -In
 | `TTT_WIN` | 2 | 이겨야 하는 라운드 수 |
 | `TTT_SEED` | 현재 시각 | 랜덤 시드 |
 | `TTT_FIXED` | 없음 | 팀 고정 테스트용. `"P1선봉,P1후발,P2선봉,P2후발;..."` 경기 순서대로 ID 지정 |
+| `TTT_HIDDEN` | 1 | `0`이면 기본 20명만 뽑음 (해금 안 된 세이브일 때) |
 | `TTT_SNAP` | 없음 | `1`이면 라운드가 끝날 때마다 스크린샷 |
 | `TTT_OUT`, `TTT_CSV` | `lua/cpuai/...` | 로그/결과 파일 경로 |
 
@@ -79,15 +81,20 @@ powershell -ExecutionPolicy Bypass -File .\mame0289\lua\cpuai\run_league.ps1 -In
 | `0x3540B8` / `0x3540BC` | u32 (/65536) | P1 / P2 **현재 나와 있는 캐릭터**의 체력 (태그하면 바뀜) |
 | ~~`0x354000`~~ | | 모드 플래그 아님 (데모 중에도 계속 바뀜) |
 
-### 캐릭터 ID와 선택 화면 배치 (2P 대전, 선택 가능한 20명)
+### 캐릭터 ID와 선택 화면 배치 (2P 대전, 해금 세이브 기준 33명)
 
 | 줄 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 윗줄 | 23 Michelle | 26 Armor King | 16 Gun Jack | 18 Anna | 12 Bryan | 13 Heihachi | 27 Ganryu | 10 Julia | 30 Jun | 32 Baek |
-| 아랫줄 | 7 Xiaoyu | 4 Yoshimitsu | 5 Nina | 1 Law | 6 Hwoarang | 8 Eddy | 0 Paul | 3 King | 2 Lei | 9 Jin |
+| 0 (숨김) | | ? | 28 Kunimitsu | 19 Kazuya | 31 Bruce | 11 Kuma | 21 Jack-2 | 25 Lee | ? | |
+| 1 | 32 Baek | 23 Michelle | 26 Armor King | 16 Gun Jack | 18 Anna | 12 Bryan | 13 Heihachi | 27 Ganryu | 10 Julia | 30 Jun |
+| 2 | 7 Xiaoyu | 4 Yoshimitsu | 5 Nina | 1 Law | 6 Hwoarang | 8 Eddy | 0 Paul | 3 King | 2 Lei | 9 Jin |
+| 3 (숨김) | | | 24 Wang | 22 P.Jack | 29 Devil | 20 True Ogre | 14 Ogre | 17 Roger | 37 Tetsujin | |
 
-- 좌우는 끝에서 반대쪽으로 넘어가요. 맨 위와 맨 아래 줄의 "?" 칸은 잠긴 숨김 캐릭터라 지금은 고를 수 없어요.
+- 1, 2줄은 좌우 끝에서 반대쪽으로 넘어가요. 0, 3줄은 해금해야 생기고, 리그는 이 줄에서 좌우로 넘기지 않아요.
+- 0줄의 "?" 칸은 랜덤 선택이라 커서를 올리면 ID 값이 계속 바뀌어요. 리그는 이 칸으로 가지 않아요.
+- Tetsujin은 화면에 칸이 안 보이는 3줄 9번째 자리예요 (Roger에서 오른쪽). 선택 화면 ID는 37인데 팀 슬롯(`0x2434D0`…)에는 **15**로 기록돼요.
 - P1 커서는 Xiaoyu, P2 커서는 Jin에서 시작해요.
+- 해금 전에는 1, 2줄만 있고 윗줄 순서가 한 칸 밀려 있어요 (Michelle부터 시작, Baek이 맨 끝). 리그는 매번 커서 아래 캐릭터를 다시 읽으면서 움직이지만, 해금 전 세이브(`TTT_HIDDEN=0`)로는 아직 테스트하지 않았어요.
 
 입력 포트: `:JVS_COIN1` "Coin 1", `:JVS_PLAYER1` / `:JVS_PLAYER2` ("1 Player Start", "2 Players Start", "P1 Button 1"…). 코인 2개 = 1크레딧.
 

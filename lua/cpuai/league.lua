@@ -1,10 +1,10 @@
-﻿-- league.lua : random-team CPU vs CPU league loop (MAME 0.289, tektagtuc1, 2P versus mode)
+-- league.lua : random-team CPU vs CPU league loop (MAME 0.289, tektagtuc1, 2P versus mode)
 --   0x243C08 = 1      -> game's own CPU AI controls both sides (held every frame, from before coin-in)
 --   0x2434D0/D2 (u16) -> P1 team (lead, partner) character IDs; 0x2434D4/D6 -> P2 team
 --   0x243C28 / 0x243C2C (u8) -> P1 / P2 round wins in the current match
 --   0x2434E0 (u16)    -> round timer (counts down from 4260 while fighting)
 -- One match per cycle: coin x4, both starts, uniform random teams (2 different characters per side out of
--- the 20 selectable) picked by steering each cursor to its target, fight until a side reaches WIN rounds,
+-- all selectable, 33 with the hidden ones unlocked) picked by steering each cursor to its target, fight until a side reaches WIN rounds,
 -- write result, soft reset, repeat.
 -- env: TTT_SEED, TTT_OUT (log), TTT_CSV (results csv), TTT_WIN (rounds to win, default 2),
 --      TTT_MATCHES (stop after N matches), TTT_SNAP=1 (snapshot at each round end)
@@ -31,10 +31,15 @@ local csv = io.open(CSV, "a")
 if newcsv then csv:write("time,match,p1_lead,p1_partner,p2_lead,p2_partner,winner,p1_rounds,p2_rounds,frames\n") end
 math.randomseed(tonumber(os.getenv("TTT_SEED") or tostring(os.time())))
 
--- All 20 selectable IDs verified from screenshots. Hidden (locked) characters are not selectable yet. Others are logged as idN until confirmed.
+-- All IDs verified from the select-screen name banner (2026-12-08). 20 base + 13 hidden characters.
 local NAMES = { [0] = "Paul", "Law", "Lei", "King", "Yoshimitsu", "Nina", "Hwoarang", "Xiaoyu", "Eddy", "Jin",
-  [10] = "Julia", [12] = "Bryan", [13] = "Heihachi", [16] = "GunJack", [18] = "Anna", [23] = "Michelle",
-  [26] = "ArmorKing", [27] = "Ganryu", [30] = "Jun", [32] = "Baek" }
+  [10] = "Julia", [11] = "Kuma", [12] = "Bryan", [13] = "Heihachi", [14] = "Ogre", [16] = "GunJack", [17] = "Roger",
+  [18] = "Anna", [19] = "Kazuya", [20] = "TrueOgre", [21] = "Jack2", [22] = "PJack", [23] = "Michelle",
+  [24] = "Wang", [25] = "Lee", [26] = "ArmorKing", [27] = "Ganryu", [28] = "Kunimitsu", [29] = "Devil",
+  [30] = "Jun", [31] = "Bruce", [32] = "Baek", [15] = "Tetsujin" }
+-- Tetsujin is 37 under the select cursor but 15 in the team slots (0x2434D0..): compare/record team IDs
+local TEAM_ID = { [37] = 15 }
+local function team_id(sel) return TEAM_ID[sel] or sel end
 local function cname(id) return NAMES[id] or ("id" .. id) end
 
 local function fld(p, n) return ports[p].fields[n] end
@@ -47,16 +52,47 @@ local P = {
 local coin1 = fld(":JVS_COIN1", "Coin 1")
 local start1, start2 = fld(":JVS_PLAYER1", "1 Player Start"), fld(":JVS_PLAYER2", "2 Players Start")
 
--- Select screen (versus): two selectable rows of 10, wrapping left/right. Top and bottom rows are locked "?" boxes.
--- 0x304709 / 0x30471D (u8) = character under the P1 / P2 cursor (valid for both picks;
--- 0x35401C / 0x35402A only track the first pick).
+-- Select screen (versus). Columns 1..10, rows 0..3. 0x304709 / 0x30471D (u8) = character under the P1 / P2
+-- cursor (valid for both picks). Rows 1 and 2 are full and wrap left/right; rows 0 and 3 only exist once the
+-- hidden characters are unlocked (nvram save). Row 0 has "?" boxes at columns 2 and 9 (random pick; their
+-- hover value cycles), so the cursor never goes there. Tetsujin (37) is an invisible 7th cell at row 3 column 9,
+-- reached with Right from Roger; Up does nothing there.
 local GRID = {
-  { 23, 26, 16, 18, 12, 13, 27, 10, 30, 32 },   -- upper row
-  { 7, 4, 5, 1, 6, 8, 0, 3, 2, 9 },             -- lower row (P1 cursor starts on 7, P2 on 9)
+  [0] = { [3] = 28, [4] = 19, [5] = 31, [6] = 11, [7] = 21, [8] = 25 },
+  [1] = { 32, 23, 26, 16, 18, 12, 13, 27, 10, 30 },
+  [2] = { 7, 4, 5, 1, 6, 8, 0, 3, 2, 9 },           -- P1 cursor starts on 7, P2 on 9
+  [3] = { [3] = 24, [4] = 22, [5] = 29, [6] = 20, [7] = 14, [8] = 17, [9] = 37 },
 }
+local HIDDEN = os.getenv("TTT_HIDDEN") ~= "0"     -- TTT_HIDDEN=0: only the 20 base characters (locked save)
 local POS, POOL = {}, {}
-for r, row in ipairs(GRID) do for c, id in ipairs(row) do POS[id] = { r, c }; POOL[#POOL + 1] = id end end
+for r = 0, 3 do
+  for c = 1, 10 do
+    local id = GRID[r][c]
+    if id then
+      POS[id] = { r, c }
+      if HIDDEN or r == 1 or r == 2 then POOL[#POOL + 1] = id end
+    end
+  end
+end
 
+-- one cursor move from cur to target: returns "U", "D", "L" or "R"
+local function next_move(cp, tp)
+  local cr, cc, tr, tc = cp[1], cp[2], tp[1], tp[2]
+  if cr == tr then
+    if cr == 1 or cr == 2 then return ((tc - cc) % 10 <= 5) and "R" or "L" end
+    return tc > cc and "R" or "L"                  -- rows 0 / 3: no wrapping (keeps off the "?" boxes)
+  end
+  if cr == 0 then return "D" end
+  if cr == 3 then return cc == 9 and "L" or "U" end
+  local ec = (tc == 9 and tr == 3) and 8 or tc     -- column to change rows in (Tetsujin: enter at Roger)
+  if tr == 0 or tr == 3 then
+    local near = (tr == 0) and 1 or 2
+    if cr ~= near then return cr < near and "D" or "U" end
+    if cc ~= ec then return ((ec - cc) % 10 <= 5) and "R" or "L" end
+    return tr == 0 and "U" or "D"
+  end
+  return tr < cr and "U" or "D"                    -- between rows 1 and 2
+end
 -- uniform random team: 2 different characters from the selectable pool (TTT_FIXED overrides for tests)
 local fixed = {}
 for t in string.gmatch(os.getenv("TTT_FIXED") or "", "[^;]+") do
@@ -109,11 +145,7 @@ local function nav_step(f)
         st.stable = 0
         local cp, tp = POS[cur], POS[target]
         if not cp then hold(io.D)                       -- cursor somewhere unexpected: nudge back down
-        elseif cp[1] ~= tp[1] then hold(tp[1] < cp[1] and io.U or io.D)
-        else
-          local d = (tp[2] - cp[2]) % 10
-          hold(d <= 5 and io.R or io.L)
-        end
+        else hold(io[next_move(cp, tp)]) end
         st.next = f + 14
       end
     end
@@ -155,7 +187,8 @@ emu.register_frame_done(function()
                cname(mem:read_u16(0x2434D4)), cname(mem:read_u16(0x2434D6)) }
       w1, w2, match_start = 0, 0, frame
       local got = { mem:read_u16(0x2434D0), mem:read_u16(0x2434D2), mem:read_u16(0x2434D4), mem:read_u16(0x2434D6) }
-      local ok = got[1] == planned[1] and got[2] == planned[2] and got[3] == planned[3] and got[4] == planned[4]
+      local ok = true
+      for k = 1, 4 do if got[k] ~= team_id(planned[k]) then ok = false end end
       log(string.format("MATCH %d  P1[%s+%s] vs P2[%s+%s]  ids=%d,%d,%d,%d %s", match_no, team[1], team[2], team[3], team[4],
         got[1], got[2], got[3], got[4], ok and "(as drawn)" or string.format("(MISMATCH drawn %d,%d,%d,%d)", planned[1], planned[2], planned[3], planned[4])))
       snap()
