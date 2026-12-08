@@ -42,6 +42,20 @@ $env:TTT_MATCHES="50"; .\mame.exe tektagtuc1 -rompath roms -video none -sound no
 - 같은 CSV에 계속 이어서 쌓여요. 경기 번호도 이어져요.
 - 화면으로 보고 싶으면 `-video none -sound none`을 빼고 `-window`를 붙여요.
 
+### 관리 툴 (`league_manager.py`)
+
+명령어 대신 브라우저 화면에서 리그를 켜고 끄고, 결과를 봐요. Python만 있으면 되고 따로 설치할 건 없어요.
+
+```powershell
+python .\mame0289\lua\cpuai\league_manager.py
+```
+
+- 브라우저에 `http://127.0.0.1:8765`가 열려요 (내 PC에서만 접속 가능).
+- 고속(MAME 개수, 시간) / 보기 모드(시간) 시작, CPU 난이도 선택, 모두 중지
+- 기록된 경기 수, 최근 경기 15개, 1P/2P 승률, 캐릭터별·팀별 승률 (난이도별로 걸러 보기, 팀은 최소 경기 수 지정). 10초마다 새로 고침
+- 툴 창을 닫아도 돌던 리그는 계속 돌아요. 다시 켜면 상태를 이어서 보여줘요.
+- 중지는 `lua\cpuai\data\STOP` 파일을 만드는 방식이라, 명령어로 시작한 리그도 멈출 수 있어요.
+
 ### 밤새 돌리기 (`run_league.ps1`)
 
 MAME 여러 개를 동시에 돌리고, 꺼지면 다시 켜고, 실행하는 동안 PC가 절전으로 들어가지 않게 해요 (설정은 바꾸지 않고, 스크립트가 끝나면 원래대로 돌아가요).
