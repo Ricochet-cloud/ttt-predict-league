@@ -50,11 +50,23 @@ MAME 여러 개를 동시에 돌리고, 꺼지면 다시 켜고, 실행하는 �
 powershell -ExecutionPolicy Bypass -File .\mame0289\lua\cpuai\run_league.ps1 -Instances 2 -Hours 8
 ```
 
+- CPU 난이도는 항상 **EX SUPER HARD**(서비스 메뉴 9단계 중 최고)로 고정해요. 결과 CSV의 `level` 열에 기록돼요. 세이브 설정을 그대로 쓰려면 `-Level keep`.
 - 숨김 캐릭터: `mame0289\nvram\tektagt.nv`(해금된 세이브)가 있으면 인스턴스마다 사본을 만들어 쓰고, 33명 전원에서 뽑아요. 원본 세이브는 건드리지 않아요. 다른 세이브를 쓰려면 `-Save 경로`.
 - 결과: `mame0289\lua\cpuai\data\results_i1.csv`, `results_i2.csv` … (인스턴스별로 따로 쌓임). 끝나면 `league_all.csv`로 합쳐져요.
 - 중간에 창을 닫거나 Ctrl+C로 멈춰도 그때까지 끝난 경기는 남아 있고, 다시 실행하면 이어서 쌓여요.
 - 인스턴스 1개당 경기 하나에 약 3분. 2개면 시간당 약 40경기예요.
 - 집계: `python ..\ttt-predict-league\tools\analysis\summarize_league.py` (`mame0289` 폴더에서 실행) → 1P/2P 승률, 캐릭터별 승률, 팀별 승률
+
+### 보기 모드 (`-Watch`)
+
+창을 띄우고 정상 속도·소리로 MAME 1개만 돌려요. 직접 보거나 OBS로 송출할 때 써요. 결과는 `data\results_watch.csv`에 따로 쌓여요.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\mame0289\lua\cpuai\run_league.ps1 -Watch -Hours 2
+```
+
+- 정상 속도라 경기 하나에 약 2~3분이에요.
+- 밤새 돌리기(고속)와 동시에 켜도 결과 파일이 섞이지 않아요.
 
 ### 환경 변수
 
@@ -64,6 +76,7 @@ powershell -ExecutionPolicy Bypass -File .\mame0289\lua\cpuai\run_league.ps1 -In
 | `TTT_WIN` | 2 | 이겨야 하는 라운드 수 |
 | `TTT_SEED` | 현재 시각 | 랜덤 시드 |
 | `TTT_FIXED` | 없음 | 팀 고정 테스트용. `"P1선봉,P1후발,P2선봉,P2후발;..."` 경기 순서대로 ID 지정 |
+| `TTT_LEVEL` | 8 | CPU 난이도 0~8 (0 EASY, 1 MEDIUM, 2 HARD, 3 VERY HARD, 4 ULTRA HARD, 5 ULTRA HARD1, 6 ULTRA HARD2, 7 SUPER HARD, 8 EX SUPER HARD). `keep`이면 세이브 설정 그대로 |
 | `TTT_HIDDEN` | 1 | `0`이면 기본 20명만 뽑음 (해금 안 된 세이브일 때) |
 | `TTT_SNAP` | 없음 | `1`이면 라운드가 끝날 때마다 스크린샷 |
 | `TTT_OUT`, `TTT_CSV` | `lua/cpuai/...` | 로그/결과 파일 경로 |
@@ -77,6 +90,7 @@ powershell -ExecutionPolicy Bypass -File .\mame0289\lua\cpuai\run_league.ps1 -In
 | `0x2434D4` / `0x2434D6` | u16 | P2 팀 선봉 / 후발 캐릭터 ID (읽기 전용) |
 | `0x304709` / `0x30471D` | u8 | 선택 화면에서 P1 / P2 커서가 가리키는 캐릭터 ID (두 번째 선택까지 유효) |
 | `0x243C28` / `0x243C2C` | u8 | P1 / P2 라운드 승수 |
+| `0x24356E` | u8 | CPU 난이도 (게임이 쓰는 값, 0~8). 세이브(nvram) 오프셋 `0x2B3`, 서비스 메뉴가 고치는 사본은 `0x3A66BB` |
 | `0x2434E0` | u16 | 라운드 타이머 (대전 중 4260부터 감소) |
 | `0x3540B8` / `0x3540BC` | u32 (/65536) | P1 / P2 **현재 나와 있는 캐릭터**의 체력 (태그하면 바뀜) |
 | ~~`0x354000`~~ | | 모드 플래그 아님 (데모 중에도 계속 바뀜) |

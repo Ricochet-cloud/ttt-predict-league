@@ -7,7 +7,8 @@
 -- all selectable, 33 with the hidden ones unlocked) picked by steering each cursor to its target, fight until a side reaches WIN rounds,
 -- write result, soft reset, repeat.
 -- env: TTT_SEED, TTT_OUT (log), TTT_CSV (results csv), TTT_WIN (rounds to win, default 2),
---      TTT_MATCHES (stop after N matches), TTT_SNAP=1 (snapshot at each round end)
+--      TTT_MATCHES (stop after N matches), TTT_SNAP=1 (snapshot at each round end),
+--      TTT_LEVEL (CPU difficulty 0-8, default 8 = EX SUPER HARD; "keep" = use the save's setting)
 -- MAME re-runs the autoboot script after soft_reset while the old callback keeps running: load once only.
 if _G.TTT_LEAGUE_LOADED then return end
 _G.TTT_LEAGUE_LOADED = true
@@ -20,15 +21,31 @@ local MAXM = tonumber(os.getenv("TTT_MATCHES") or "0")
 local out = io.open(OUT, "a")
 local function log(s) out:write(os.date("%Y-%m-%d %H:%M:%S ") .. s .. "\n"); out:flush(); print(s) end
 -- results keep accumulating across runs: count existing rows so match numbers continue
+-- Game options "DIFFICULTY LEVEL" (test menu): 0 EASY, 1 MEDIUM, 2 HARD, 3 VERY HARD, 4 ULTRA HARD, 5 ULTRA HARD1,
+-- 6 ULTRA HARD2, 7 SUPER HARD, 8 EX SUPER HARD. Stored at nvram offset 0x2B3; at run time the game keeps it at
+-- 0x24356E (work copy) and 0x3A66BB (nvram shadow). The league writes both every frame and records the value.
+local LEVEL_NAMES = { [0] = "EASY", "MEDIUM", "HARD", "VERY HARD", "ULTRA HARD", "ULTRA HARD1", "ULTRA HARD2",
+  "SUPER HARD", "EX SUPER HARD" }
+local LEVEL = os.getenv("TTT_LEVEL") or "8"
+LEVEL = (LEVEL ~= "keep") and tonumber(LEVEL) or nil
+local HEADER = "time,match,p1_lead,p1_partner,p2_lead,p2_partner,winner,p1_rounds,p2_rounds,frames,level"
 local existing = 0
 do
   local f = io.open(CSV, "r")
-  if f then for _ in f:lines() do existing = existing + 1 end; f:close() end
+  if f then
+    local first = f:read("l")
+    f:close()
+    if first and first ~= HEADER then        -- results from an older format (no level column): keep them apart
+      os.rename(CSV, (CSV:gsub("%.csv$", "")) .. "_old_" .. os.date("%Y%m%d%H%M%S") .. ".csv")
+    else
+      f = io.open(CSV, "r"); for _ in f:lines() do existing = existing + 1 end; f:close()
+    end
+  end
 end
 local newcsv = existing == 0
 local base_matches = math.max(existing - 1, 0)   -- minus header
 local csv = io.open(CSV, "a")
-if newcsv then csv:write("time,match,p1_lead,p1_partner,p2_lead,p2_partner,winner,p1_rounds,p2_rounds,frames\n") end
+if newcsv then csv:write(HEADER .. "\n") end
 math.randomseed(tonumber(os.getenv("TTT_SEED") or tostring(os.time())))
 
 -- All IDs verified from the select-screen name banner (2026-12-08). 20 base + 13 hidden characters.
@@ -36,7 +53,7 @@ local NAMES = { [0] = "Paul", "Law", "Lei", "King", "Yoshimitsu", "Nina", "Hwoar
   [10] = "Julia", [11] = "Kuma", [12] = "Bryan", [13] = "Heihachi", [14] = "Ogre", [16] = "GunJack", [17] = "Roger",
   [18] = "Anna", [19] = "Kazuya", [20] = "TrueOgre", [21] = "Jack2", [22] = "PJack", [23] = "Michelle",
   [24] = "Wang", [25] = "Lee", [26] = "ArmorKing", [27] = "Ganryu", [28] = "Kunimitsu", [29] = "Devil",
-  [30] = "Jun", [31] = "Bruce", [32] = "Baek", [15] = "Tetsujin" }
+  [30] = "Jun", [31] = "Bruce", [32] = "Baek", [15] = "Tetsujin", [33] = "id33" }
 -- Tetsujin is 37 under the select cursor but 15 in the team slots (0x2434D0..): compare/record team IDs
 local TEAM_ID = { [37] = 15 }
 local function team_id(sel) return TEAM_ID[sel] or sel end
@@ -144,6 +161,9 @@ local function nav_step(f)
       else
         st.stable = 0
         local cp, tp = POS[cur], POS[target]
+        -- after a pick the cursor stays on that cell, but a shared cell (Roger/Alex, ...) then shows its other
+        -- character: an unknown value right after a pick means "still on the cell just picked"
+        if not cp and st.k > 1 then cp = POS[st.targets[st.k - 1]] end
         if not cp then hold(io.D)                       -- cursor somewhere unexpected: nudge back down
         else hold(io[next_move(cp, tp)]) end
         st.next = f + 14
@@ -163,6 +183,7 @@ local function goto_state(s) state = s; t_state = frame end
 emu.register_frame_done(function()
   frame = frame + 1
   mem:write_u8(0x243C08, 1)
+  if LEVEL then mem:write_u8(0x24356E, LEVEL); mem:write_u8(0x3A66BB, LEVEL) end
   for f, n in pairs(active) do if n <= 0 then f:clear_value(); active[f] = nil else active[f] = n - 1 end end
   for _, s in ipairs(sched) do if s[1] == frame then s[2]:set_value(1); active[s[2]] = s[3] end end
 
@@ -209,8 +230,8 @@ emu.register_frame_done(function()
       if w1 >= WIN or w2 >= WIN then
         local winner = (w1 >= WIN and w2 >= WIN) and "DRAW" or (w1 >= WIN and "P1" or "P2")
         log(string.format("  RESULT match %d: %s wins %d-%d", match_no, winner, w1, w2))
-        csv:write(string.format("%s,%d,%s,%s,%s,%s,%s,%d,%d,%d\n", os.date("%Y-%m-%d %H:%M:%S"), match_no,
-          team[1], team[2], team[3], team[4], winner, w1, w2, frame - match_start)); csv:flush()
+        csv:write(string.format("%s,%d,%s,%s,%s,%s,%s,%d,%d,%d,%d\n", os.date("%Y-%m-%d %H:%M:%S"), match_no,
+          team[1], team[2], team[3], team[4], winner, w1, w2, frame - match_start, mem:read_u8(0x24356E))); csv:flush()
         goto_state("done")
       end
     elseif age > 30000 then
@@ -223,7 +244,8 @@ emu.register_frame_done(function()
     end
   end
 end)
-log(string.format("league loaded (win=%d, csv=%s, existing matches=%d)", WIN, CSV, base_matches))
+log(string.format("league loaded (win=%d, csv=%s, existing matches=%d, level=%s)", WIN, CSV, base_matches,
+  LEVEL and (LEVEL .. " " .. (LEVEL_NAMES[LEVEL] or "?")) or "save setting"))
 
 
 
